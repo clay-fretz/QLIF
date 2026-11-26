@@ -16,7 +16,8 @@ EPS = 1e-6  # keeps sqrt/arcsin away from their infinite-gradient points (0 and 
 
 def make_lif(beta=0.9, threshold=1.0):
     """Classical LIF neuron: U[t] = beta*U[t-1] + I[t] - S[t-1]*threshold."""
-    return snn.Leaky(beta=beta, threshold=threshold, spike_grad=surrogate.atan())
+    """changed during first experiment to a zero reset to match the paper, can be changed later"""
+    return snn.Leaky(beta=beta, threshold=threshold, spike_grad=surrogate.atan(), reset_mechanism="zero")
 
 
 class QLIF(nn.Module):
