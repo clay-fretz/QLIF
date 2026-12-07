@@ -24,6 +24,11 @@ Course final project. We recreate parts of the paper *"A Quantum Leaky Integrate
 - `src/check_circuit.py` compares our formula with a real quantum circuit simulation (PennyLane). The "physical" version matches it exactly. The paper's version does not: with no delay, the paper's equation empties the neuron when it should stay unchanged.
 - `src/test_neurons.py` checks that the neurons fire and reset. It also shows that, trained the way the authors' code trains, only the last layer of the network learns; the earlier layers get no gradient.
 
+**Experiment 1: LIF vs QLIF (`src/single_QLIF_behavior.py`)**
+- Feeds the same 60 random input spikes into one LIF and one QLIF neuron and plots the membrane potential and output spikes (saved to `results/fig4_behavior.png`).
+- The LIF neuron now resets to 0 after a spike, as in the paper.
+- The QLIF here uses `leak="physical"` with a delay `tau=6`. With the paper's leak and `tau=0`, the QLIF fell back to 0 after every gap and could not build up. With the fix, it rises with each input and leaks slowly between inputs, like the LIF.
+
 ## How to run
 
 ```bash
@@ -33,8 +38,9 @@ pip install -r requirements.txt
 cd src
 python test_neurons.py
 python check_circuit.py
+python single_QLIF_behavior.py
 ```
 
 ## Next
 
-Recreate Fig. 4 (LIF vs QLIF), then train the networks.
+Train the networks (SNN, QSNN, SCNN, QSCNN) on MNIST.
