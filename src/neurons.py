@@ -78,7 +78,7 @@ class _AuthorsQLIF(torch.autograd.Function):
     @staticmethod
     def forward(ctx, theta, tau, x, mem, threshold, T1, leak):
         new = qlif_update(theta, tau, x, mem, threshold, T1, leak)
-        ctx.save_for_backward(theta, tau, x, new)
+        ctx.save_for_backward(theta, tau, x, mem)  # the INPUT membrane, as alpha.py saves it
         ctx.T1 = T1
         return (new > threshold).float(), new
 
