@@ -1,4 +1,4 @@
-"""Neuron models for the QLIF / QSNN project (Phase 1).
+"""Neuron models for the QLIF / QSNN project.
 
 - make_lif: classical LIF (snnTorch Leaky) with the arctan surrogate.
 - QLIF: quantum LIF neuron from Brand & Petruccione (arXiv:2407.16398), Eq. 5-9.
@@ -31,20 +31,40 @@ class QLIF(nn.Module):
                       flowing through the spikes and through time (BPTT).
     grad="authors"  : reproduces the backward pass of the authors' alpha.py:
                       spike gradient dropped, no gradient through time.
+
+    learn_threshold=True : the firing threshold is a trained parameter of shape `shape`
+                      (e.g. one per neuron or one per channel), broadcast against the
+                      population. It is stored as a logit, so threshold = sigmoid(logit)
+                      always stays inside (0, 1), the range of the excited-state population.
+                      It learns through the surrogate: dS/dthr = -dS/dalpha.
+                      Needs grad="surrogate".
     """
 
-    def __init__(self, threshold=0.75, T1=60.0, leak="paper", grad="surrogate"):
+    def __init__(self, threshold=0.75, T1=60.0, leak="paper", grad="surrogate",
+                 learn_threshold=False, shape=()):
         super().__init__()
         assert leak in ("paper", "physical") and grad in ("surrogate", "authors")
-        self.threshold, self.T1, self.leak, self.grad = threshold, T1, leak, grad
+        assert not (learn_threshold and grad == "authors"), "a learnable threshold needs grad='surrogate'"
+        self.T1, self.leak, self.grad = T1, leak, grad
+        self.learn_threshold = learn_threshold
+        if learn_threshold:
+            self.threshold_logit = nn.Parameter(torch.full(shape, float(threshold)).logit())
+        else:
+            self.fixed_threshold = threshold
         self.spike_fn = surrogate.atan()
+
+    @property
+    def threshold(self):
+        """Current threshold: a tensor in (0, 1) if learned, else the fixed float."""
+        return torch.sigmoid(self.threshold_logit) if self.learn_threshold else self.fixed_threshold
 
     def forward(self, theta, tau, x, mem):
         """One time step. Returns (spike, new excited-state population)."""
         if self.grad == "authors":
             return _AuthorsQLIF.apply(theta, tau, x.float(), mem, self.threshold, self.T1, self.leak)
-        new = qlif_update(theta, tau, x.float(), mem, self.threshold, self.T1, self.leak)
-        spk = self.spike_fn(new - self.threshold)
+        thr = self.threshold
+        new = qlif_update(theta, tau, x.float(), mem, thr, self.T1, self.leak)
+        spk = self.spike_fn(new - thr)   # gradient reaches thr here; the reset itself is not differentiated
         return spk, new
 
 

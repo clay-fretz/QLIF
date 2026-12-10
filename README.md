@@ -4,11 +4,13 @@ A course project in neuromorphic computing. We recreate the main results of the 
 *"A Quantum Leaky Integrate-and-Fire Spiking Neuron and Network"* by Brand and Petruccione
 ([arXiv:2407.16398](https://arxiv.org/abs/2407.16398), code: [deanbrand/QSNN](https://github.com/deanbrand/QSNN)).
 We then fix two problems we found in it, which gives our improved models **QSNN+** and **QSCNN+**.
+Finally, as our own experiment, we let every neuron learn its own firing threshold (**QSNN+T** and **QSCNN+T**).
 
 **Headline result:**
 - Our recreation matches the paper's accuracy table to within about 1 point in most cases.
 - Our fixed quantum networks are **7 to 26 points more accurate** than the paper's quantum networks.
 - They are as accurate as normal (classical) networks, and on two of the three datasets the convolutional one beats its classical partner.
+- A learned threshold does not add accuracy (±0.3 points): the network can already control firing through its learned rotation angles.
 
 ---
 
@@ -23,7 +25,8 @@ We then fix two problems we found in it, which gives our improved models **QSNN+
 7. [Results](#7-results)
 8. [Files in this repo](#8-files-in-this-repo)
 9. [How to run](#9-how-to-run)
-10. [Next steps](#10-next-steps)
+10. [Our experiment: learned threshold](#10-our-experiment-learned-threshold)
+11. [Conclusion](#11-conclusion)
 
 ---
 
@@ -52,6 +55,7 @@ Networks of QLIF neurons are called **QSNN** (fully connected) and **QSCNN** (co
 1. Showed that a single QLIF neuron behaves like a classical one (the paper's Fig. 4).
 2. Trained classical and quantum spiking networks on three image datasets and compared their accuracy (the paper's Table I).
 3. Found two problems in the paper's QLIF, fixed them, and measured how much better the networks get.
+4. Let each neuron learn its own firing threshold, and measured whether that helps.
 
 ---
 
@@ -299,14 +303,15 @@ Below are the confusion matrices on KMNIST, the hardest dataset (a darker diagon
 
 | File | What it does |
 |---|---|
-| `src/neurons.py` | The LIF neuron and the QLIF neuron. QLIF has two switches: `leak="paper"` or `"physical"`, and `grad="authors"` or `"surrogate"`. |
-| `src/models.py` | The six networks: SNN, QSNN, QSNN+, SCNN, QSCNN, QSCNN+. Run it to check they all build. |
+| `src/neurons.py` | The LIF neuron and the QLIF neuron. QLIF has three switches: `leak="paper"` or `"physical"`, `grad="authors"` or `"surrogate"`, and `learn_threshold=True` for a trained threshold. |
+| `src/models.py` | The eight networks: SNN, QSNN, QSNN+, QSNN+T, SCNN, QSCNN, QSCNN+, QSCNN+T. Run it to check they all build. |
 | `src/check_circuit.py` | Compares the QLIF formula with a real quantum-circuit simulation (PennyLane). This is where Finding 1 is shown. |
 | `src/test_neurons.py` | Checks that neurons fire and reset, and shows Finding 2 (zero gradient in hidden layers). |
 | `src/single_QLIF_behavior.py` | Experiment 1: plots LIF vs QLIF on the same input (the Fig. 4 picture). |
 | `src/make_notebook.py` | Builds the Kaggle notebook from `neurons.py` and `models.py`. Re-run it after changing either file. |
-| `QLIF_full_experiment.ipynb` | Experiment 2: trains all six models on all three datasets and makes the results table and plots. Includes the outputs of our full run. |
-| `docs/` | Result pictures and `runs.csv` (one row per model, dataset and seed). |
+| `QLIF_full_experiment.ipynb` | Experiment 2: trains the six main models on all three datasets and makes the results table and plots. Includes the outputs of our full run. |
+| `QLIF_learned_threshold.ipynb` | Experiment 3: the same notebook with the two learned-threshold models added (QSNN+T, QSCNN+T). Reuses the 54 runs from Experiment 2 and trains only the "+T" models. Includes the outputs of our full run. |
+| `docs/` | Result pictures, `runs.csv` (Experiment 2) and `runs_learned.csv` (Experiments 2 and 3), one row per model, dataset and seed. |
 
 ---
 
@@ -322,7 +327,7 @@ cd src
 python test_neurons.py          # neuron checks + Finding 2
 python check_circuit.py         # quantum circuit check + Finding 1
 python single_QLIF_behavior.py  # Experiment 1 plot
-python models.py                # all six networks build
+python models.py                # all eight networks build
 ```
 
 **On Kaggle (Experiment 2, needs a GPU, about 3 hours):**
@@ -332,12 +337,52 @@ python models.py                # all six networks build
 4. Then set `QUICK_TEST = False` and *Run All*.
 5. Download `runs.csv` from the *Output* tab.
 
+For Experiment 3, do the same with `QLIF_learned_threshold.ipynb`.
+
 ---
 
-## 10. Next steps
+## 10. Our experiment: learned threshold
 
-- **Experiment 3 (our own idea): adaptive threshold.** Let each neuron's firing threshold rise after it fires and slowly fall back.
-  This is how real neurons avoid firing too often. We will add it to QSNN+ and QSCNN+ and see whether accuracy improves further.
+**The idea.** In the paper, every QLIF neuron fires when α passes the same fixed value, 0.75.
+We let **each neuron learn its own threshold** during training. A neuron that rarely reaches 0.75 can learn to fire more easily, and one that fires too often can become stricter.
+
+| | QSNN+ / QSCNN+ | QSNN+T / QSCNN+T |
+|---|---|---|
+| Fires when | α > 0.75 (same for all) | α > θᵢ, its own learned threshold |
+| Number of thresholds | 1 | one per neuron (fully connected layers), one per channel (convolution layers) |
+
+**How it is built** (`learn_threshold=True` in `src/neurons.py`):
+- The threshold is a trained number that starts at 0.75, so training starts from exactly QSNN+ / QSCNN+.
+- It passes through a sigmoid, so it always stays between 0 and 1. α is a probability and never exceeds 1, so a threshold above 1 would mean the neuron could never fire.
+- It learns by backpropagation through the same arctan surrogate gradient as the rest of the network.
+- It uses its own learning rate, 1e-2, because at the network's 5e-4 it barely moves.
+- Everything else (layers, settings, seeds) is identical to QSNN+ / QSCNN+, so any difference comes from the threshold alone.
+
+**Results** (test accuracy %, mean over 3 seeds; full data in [`docs/runs_learned.csv`](docs/runs_learned.csv)):
+
+| Model | MNIST | Fashion-MNIST | KMNIST |
+|---|---|---|---|
+| QSNN+ | 96.79 | 81.97 | 85.92 |
+| **QSNN+T** | 96.65 | 82.02 | 85.87 |
+| QSCNN+ | 97.20 | 84.06 | 85.77 |
+| **QSCNN+T** | 97.17 | 84.37 | 85.44 |
+
+- **No accuracy gain.** Every difference is within ±0.33 points, smaller than the spread between seeds.
+- **The thresholds did learn.** In QSNN+T the 10 output neurons lowered their thresholds to about 0.6–0.7, so they fire more easily. The 1,000 hidden neurons spread out between about 0.4 and 0.9. In QSCNN+T the thresholds moved only slightly, to about 0.75–0.77.
+- **Why no gain:** the network already controls how easily each neuron fires through its learned rotation angle θ. A bigger rotation does the same job as a lower threshold, so the extra parameter is redundant.
+
+Learned thresholds (seed 0, dashed line = starting value 0.75):
+
+![Learned thresholds in QSNN+T](docs/thresholds_QSNN.png)
+![Learned thresholds in QSCNN+T](docs/thresholds_QSCNN.png)
+
+---
+
+## 11. Conclusion
+
+1. **Experiment 1:** a single QLIF neuron behaves like a classical LIF neuron, once the leak is corrected.
+2. **Experiment 2:** we reproduced the paper's accuracy table. We found two problems: the backwards leak, and hidden layers that never learn. Fixing them (QSNN+ / QSCNN+) adds 7–26 points and brings the quantum networks level with classical ones.
+3. **Experiment 3:** a learned threshold per neuron does not improve accuracy further. The threshold is not what limits QLIF networks.
 
 ---
 

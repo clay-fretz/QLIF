@@ -1,4 +1,4 @@
-"""The four networks for Experiment 2 (the paper's Table I), on MNIST.
+"""The networks for Experiment 2 (the paper's Table I) and Experiment 3 (our changes).
 
 QSNN and QSCNN follow the authors' code (github.com/deanbrand/QSNN,
 alpha_mnist.ipynb and alpha_cnn_mnist.ipynb) layer for layer. The authors' repo
@@ -33,13 +33,14 @@ def qlif_inputs(q, t, x):
 class QSNN(nn.Module):
     """784 -> 1000 QLIF -> 10 QLIF."""
 
-    def __init__(self, num_steps=FC_STEPS, leak="paper", grad="authors"):
+    def __init__(self, num_steps=FC_STEPS, leak="paper", grad="authors", learn_threshold=False):
         super().__init__()
         self.num_steps = num_steps
         self.fcq1, self.fct1 = nn.Linear(784, 1000), nn.Linear(784, 1000)
         self.fcq2, self.fct2 = nn.Linear(1000, 10), nn.Linear(1000, 10)
-        self.lif1 = QLIF(leak=leak, grad=grad)
-        self.lif2 = QLIF(leak=leak, grad=grad)
+        # learn_threshold: one trained threshold per neuron
+        self.lif1 = QLIF(leak=leak, grad=grad, learn_threshold=learn_threshold, shape=(1000,))
+        self.lif2 = QLIF(leak=leak, grad=grad, learn_threshold=learn_threshold, shape=(10,))
 
     def forward(self, x):
         x = x.flatten(1)
@@ -60,15 +61,17 @@ class QSCNN(nn.Module):
     The paper's text mentions only the first convolution; the authors' code has two.
     """
 
-    def __init__(self, num_steps=CONV_STEPS, leak="paper", grad="authors"):
+    def __init__(self, num_steps=CONV_STEPS, leak="paper", grad="authors", learn_threshold=False):
         super().__init__()
         self.num_steps = num_steps
         self.convq1, self.convt1 = nn.Conv2d(1, 12, 5), nn.Conv2d(1, 12, 5)
         self.convq2, self.convt2 = nn.Conv2d(12, 64, 5), nn.Conv2d(12, 64, 5)
         self.fcq, self.fct = nn.Linear(64 * 4 * 4, 10), nn.Linear(64 * 4 * 4, 10)
-        self.lif1 = QLIF(leak=leak, grad=grad)
-        self.lif2 = QLIF(leak=leak, grad=grad)
-        self.lif3 = QLIF(leak=leak, grad=grad)
+        # learn_threshold: one trained threshold per channel (conv layers) or per neuron (output)
+        lt = dict(leak=leak, grad=grad, learn_threshold=learn_threshold)
+        self.lif1 = QLIF(**lt, shape=(12, 1, 1))
+        self.lif2 = QLIF(**lt, shape=(64, 1, 1))
+        self.lif3 = QLIF(**lt, shape=(10,))
 
     def forward(self, x):
         B = x.size(0)
@@ -147,10 +150,14 @@ class SCNN(nn.Module):
 #   leak="physical"  : true T1 decay instead of the paper's Eq. 8-9 (see check_circuit.py)
 #   grad="surrogate" : gradients reach every layer, not just the output layer (Finding 1)
 # They are trained on output spike counts instead of the membrane (set in the notebook).
+# "+T" models are the "+" models with a learnable threshold (Experiment 3); everything
+# else is identical, so "+T" vs "+" isolates the effect of the threshold.
 MODELS = {
     "SNN": SNN, "QSNN": QSNN, "SCNN": SCNN, "QSCNN": QSCNN,
     "QSNN+": partial(QSNN, leak="physical", grad="surrogate"),
     "QSCNN+": partial(QSCNN, leak="physical", grad="surrogate"),
+    "QSNN+T": partial(QSNN, leak="physical", grad="surrogate", learn_threshold=True),
+    "QSCNN+T": partial(QSCNN, leak="physical", grad="surrogate", learn_threshold=True),
 }
 
 
@@ -166,6 +173,6 @@ if __name__ == "__main__":
         loss.backward()
         n_params = sum(p.numel() for p in net.parameters())
         trained = sum(p.grad is not None and p.grad.abs().sum() > 0 for p in net.parameters())
-        print(f"{name:6s} params={n_params:>9,}  output {tuple(spk.shape)}  "
+        print(f"{name:7s} params={n_params:>9,}  output {tuple(spk.shape)}  "
               f"tensors with nonzero grad: {trained}/{len(list(net.parameters()))}")
     print("models.py: all models build and run.")
